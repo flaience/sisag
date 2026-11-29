@@ -20,20 +20,30 @@ function matchesDayPeriod(startTime: string, dayPeriod: ArrivalDayPeriod) {
   return start >= 18 * 60;
 }
 
-async function loadDb(companyId: string, attendanceDate: string, requestedWeekday: number): Promise<RawPeriod[]> {
+async function loadDb(companyId: string, attendanceDate: string, requestedWeekday: number, periodId?: string): Promise<RawPeriod[]> {
   const db = getDb();
   const periods = await db.select({ id: serviceArrivalPeriods.id, serviceName: services.name, unitName: companyUnits.name, startTime: serviceArrivalPeriods.startTime, endTime: serviceArrivalPeriods.endTime, capacity: serviceArrivalPeriods.capacity }).from(serviceArrivalPeriods)
     .innerJoin(services, and(eq(services.companyId, companyId), eq(services.id, serviceArrivalPeriods.serviceId), eq(services.active, true), eq(services.attendanceMode, "arrival_order")))
     .innerJoin(companyUnits, and(eq(companyUnits.companyId, companyId), eq(companyUnits.id, serviceArrivalPeriods.unitId), eq(companyUnits.active, true)))
-    .where(and(eq(serviceArrivalPeriods.companyId, companyId), eq(serviceArrivalPeriods.weekday, requestedWeekday), eq(serviceArrivalPeriods.active, true)))
-    .orderBy(asc(serviceArrivalPeriods.startTime)).limit(50);
+    .where(and(eq(serviceArrivalPeriods.companyId, companyId), eq(serviceArrivalPeriods.weekday, requestedWeekday), eq(serviceArrivalPeriods.active, true), periodId ? eq(serviceArrivalPeriods.id, periodId) : undefined))
+    .orderBy(asc(serviceArrivalPeriods.startTime)).limit(periodId ? 1 : 50);
   if (periods.length === 0) return [];
   const totals = await db.select({ periodId: arrivalIntentions.periodId, value: count() }).from(arrivalIntentions).where(and(eq(arrivalIntentions.companyId, companyId), eq(arrivalIntentions.attendanceDate, attendanceDate), eq(arrivalIntentions.status, "registered"), inArray(arrivalIntentions.periodId, periods.map(item => item.id)))).groupBy(arrivalIntentions.periodId);
   const totalsByPeriod = new Map(totals.map(item => [item.periodId, item.value]));
   return periods.map(item => ({ ...item, registered: totalsByPeriod.get(item.id) ?? 0 }));
 }
 
+export async function loadArrivalOrderOfferAvailability(input: Input, load: Load = loadDb) {
+  const result = await queryArrivalOrderPeriods(input, load);
+  return { ...result, periods: result.periods.map(({ id, ...period }) => ({ ...period, periodId: id })) };
+}
+
 export async function listN8nAgentArrivalOrderPeriods(input: Input, load: Load = loadDb): Promise<{ ok: true; attendanceDate: string; periods: TrustedArrivalPeriodCandidate[] }> {
+  const result = await queryArrivalOrderPeriods(input, load);
+  return { ...result, periods: result.periods.map(({ id: _id, ...period }) => period) };
+}
+
+async function queryArrivalOrderPeriods(input: Input, load: Load) {
   if (!input.companyId.trim()) throw new Error("missing_company_id");
   if (!/^20\d{2}-\d{2}-\d{2}$/.test(input.attendanceDate)) throw new Error("invalid_attendance_date");
   const requestedService = input.serviceText ? normalize(input.serviceText) : null;
@@ -41,7 +51,22 @@ export async function listN8nAgentArrivalOrderPeriods(input: Input, load: Load =
     .filter(item => matchesDayPeriod(item.startTime, input.dayPeriod))
     .filter(item => !requestedService || normalize(item.serviceName).includes(requestedService) || requestedService.includes(normalize(item.serviceName)))
     .filter(item => item.capacity === null || item.registered < item.capacity)
-    .slice(0, 5)
-    .map(({ serviceName, unitName, startTime, endTime, capacity, registered }) => ({ serviceName, unitName, startTime, endTime, capacity, registered }));
-  return { ok: true, attendanceDate: input.attendanceDate, periods };
+    .slice(0, 5);
+  return { ok: true as const, attendanceDate: input.attendanceDate, periods };
+}
+
+type PeriodLoader = (companyId: string, date: string, weekday: number, periodId: string) => Promise<RawPeriod[]>;
+
+export async function loadAvailableArrivalOfferPeriod(
+  input: { companyId: string; attendanceDate: string; periodId: string },
+  load: PeriodLoader = loadDb,
+) {
+  const date = new Date(input.attendanceDate + "T12:00:00.000Z");
+  if (!input.companyId.trim() || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.periodId) ||
+      !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== input.attendanceDate) return null;
+  const rows = await load(input.companyId, input.attendanceDate, date.getUTCDay(), input.periodId);
+  if (rows.length !== 1) return null;
+  const { id, ...period } = rows[0];
+  if (id !== input.periodId || (period.capacity !== null && period.registered >= period.capacity)) return null;
+  return { ...period, periodId: id };
 }
