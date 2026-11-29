@@ -30,7 +30,7 @@ export async function prepareArrivalShadowOffer(
 ) {
   const { candidate, displayedPeriodIds } = buildArrivalOrderOffer(input.availability);
   const scope = arrivalShadowOfferScope(input, secret);
-  if (!scope || displayedPeriodIds.length === 0 || !Number.isFinite(input.offeredAt.getTime())) {
+  if (!scope || (displayedPeriodIds.length === 0 && candidate.status !== "empty") || !Number.isFinite(input.offeredAt.getTime())) {
     return { candidate, offerSaved: false };
   }
   const offerSaved = await save(scope, {
