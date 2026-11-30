@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const DecisionMetadataSchema = z.object({
   action: z.enum(["answer_from_knowledge", "request_read_only_tool", "clarify", "handoff"]),
-  toolName: z.enum(["scheduling.find_available_slots", "scheduling.explain_appointment_status", "scheduling.prepare_rescheduling", "scheduling.list_upcoming_appointments", "scheduling.select_appointment", "scheduling.resolve_selected_appointment_action", "scheduling.list_arrival_periods"]).nullable(),
+  toolName: z.enum(["scheduling.find_available_slots", "scheduling.explain_appointment_status", "scheduling.prepare_rescheduling", "scheduling.list_upcoming_appointments", "scheduling.select_appointment", "scheduling.resolve_selected_appointment_action", "scheduling.list_arrival_periods", "scheduling.prepare_arrival_intention"]).nullable(),
   reasonCode: z.string().regex(/^[a-z0-9_]{1,64}$/),
   confidence: z.number().min(0).max(1),
   clarificationQuestion: z.string().trim().min(1).max(300).nullable().optional(),
@@ -47,6 +47,14 @@ const BookingReschedulingProposalSchema = z.object({
   reschedulingExecutionAllowed: z.literal(false),
 }).strict();
 
+const ArrivalIntentionProposalSchema = z.object({
+  kind: z.literal("arrival_intention"),
+  status: z.literal("awaiting_explicit_confirmation"),
+  text: z.string().trim().min(1).max(500),
+  dispatchAllowed: z.literal(false),
+  arrivalIntentionExecutionAllowed: z.literal(false),
+}).strict();
+
 const ToolObservationSchema = z.object({
   requested: z.boolean(), status: z.enum(["skipped", "succeeded", "failed"]), errorCode: z.string().regex(/^[A-Za-z0-9_]{1,64}$/).nullable(), policyVersion: z.string().regex(/^[a-z0-9_]{1,80}$/).nullable(),
 }).strict();
@@ -72,6 +80,7 @@ export const N8nAgentShadowMirrorResponseSchema = z.object({
   bookingConfirmationProposal: BookingConfirmationProposalSchema.nullable().optional(),
   bookingCancellationProposal: BookingCancellationProposalSchema.nullable().optional(),
   bookingReschedulingProposal: BookingReschedulingProposalSchema.nullable().optional(),
+  arrivalIntentionProposal: ArrivalIntentionProposalSchema.nullable().optional(),
 }).strict();
 
 export type N8nAgentShadowDecisionMetadata = z.infer<typeof DecisionMetadataSchema>;
