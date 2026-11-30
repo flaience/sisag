@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { validateInternalRequest } from "@/platform/core/security";
+import { getPlatformSecret } from "@/platform/core/config";
 import { N8nAgentRequestSchema } from "@/modules/agents/n8n/N8nAgentFoundation.contract";
 import { groundN8nAgentArrivalOrderDecision } from "@/modules/agents/n8n/N8nAgentArrivalOrderDecision";
 import { prepareArrivalShadowOfferFromAvailability } from "@/modules/agents/n8n/N8nAgentArrivalShadowOfferPublication";
@@ -11,7 +12,7 @@ const schema = z.object({ action: z.enum(["list", "select"]), request: N8nAgentR
 export async function POST(httpRequest: Request) {
   const auth = validateInternalRequest(httpRequest);
   if (auth.ok === false) return auth.response;
-  const secret = process.env.N8N_AGENT_ARRIVAL_SHADOW_OFFER_KEY;
+  const secret = getPlatformSecret("N8N_AGENT_ARRIVAL_SHADOW_OFFER_KEY");
   if (!secret || secret.trim().length < 32) return NextResponse.json({ ok: false, error: "arrival_shadow_disabled" }, { status: 503 });
   const parsed = schema.safeParse(await httpRequest.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ ok: false, error: "invalid_request" }, { status: 400 });
