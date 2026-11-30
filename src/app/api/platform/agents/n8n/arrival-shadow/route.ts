@@ -46,7 +46,7 @@ export async function POST(httpRequest: Request) {
       offeredAt: received,
       query: { attendanceDate: args.attendanceDate, dayPeriod: args.dayPeriod ?? null, serviceText: args.serviceText ?? null },
     }, secret);
-    if (result.candidate.status === "ready" && !result.offerSaved) {
+    if ((result.candidate.status === "ready" || result.candidate.status === "empty") && !result.offerSaved) {
       return NextResponse.json({ ok: true, status: "not_resolved", text: "Não foi possível guardar a oferta. Consulte os períodos novamente." });
     }
     return NextResponse.json({ ok: true, status: result.candidate.status, candidate: result.candidate });

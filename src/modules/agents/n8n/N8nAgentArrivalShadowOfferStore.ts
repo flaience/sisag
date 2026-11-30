@@ -16,7 +16,7 @@ export async function saveArrivalShadowOffer(scope: Scope, offer: Offer) {
   const ids = offer.periodIds.map(id => id.toLowerCase());
   if (!validScope(scope) || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== offer.attendanceDate ||
       !Number.isFinite(offeredAt) || !Number.isFinite(expiresAt) || expiresAt <= offeredAt || expiresAt - offeredAt > 30 * 60_000 ||
-      ids.length < 1 || ids.length > 5 || new Set(ids).size !== ids.length || ids.some(id => !uuid.test(id))) return false;
+      ids.length > 5 || new Set(ids).size !== ids.length || ids.some(id => !uuid.test(id))) return false;
 
   const result = await getDb().execute(sql`
     INSERT INTO public.n8n_agent_arrival_shadow_offers AS current_offer
@@ -42,7 +42,7 @@ export async function loadArrivalShadowOffer(scope: Scope) {
     FROM public.n8n_agent_arrival_shadow_offers o
     JOIN public.whatsapp_accounts a ON a.id = o.whatsapp_account_id AND a.company_id = o.company_id
     WHERE o.company_id = ${scope.companyId}::uuid AND o.whatsapp_account_id = ${scope.whatsappAccountId}::uuid
-      AND o.sender_key = ${scope.senderKey} AND o.expires_at > now()
+      AND o.sender_key = ${scope.senderKey} AND o.expires_at > now() AND cardinality(o.period_ids) > 0
   `);
   const row = result.rows[0];
   return row ? { attendanceDate: row.attendance_date, periodIds: row.period_ids, expiresAtMs: Number(row.expires_at_ms) } : null;

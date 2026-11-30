@@ -4,10 +4,12 @@ CREATE TABLE public.n8n_agent_arrival_shadow_offers (
   sender_key text NOT NULL CHECK (sender_key ~ '^[0-9a-f]{64}$'),
   attendance_date date NOT NULL,
   period_ids uuid[] NOT NULL CHECK (
+    cardinality(period_ids) = 0 OR (
     array_ndims(period_ids) = 1
     AND array_lower(period_ids, 1) = 1
     AND cardinality(period_ids) BETWEEN 1 AND 5
     AND array_position(period_ids, NULL::uuid) IS NULL
+    )
   ),
   offered_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL CHECK (

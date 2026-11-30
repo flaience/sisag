@@ -53,6 +53,12 @@ it.skipIf(!process.env.SISAG_OFFER_TEST_MIGRATION)("round-trips real offers in d
       expect(await call("select", "o segundo")).toMatchObject({ status: "proposal_ready", text: expect.stringContaining("13:30"), dispatchAllowed: false, arrivalIntentionExecutionAllowed: false });
       await client.query("UPDATE service_arrival_periods SET active = false WHERE id = $1", [periodIds[1]]);
       expect(await call("select", "o segundo")).toMatchObject({ status: "unavailable" });
+      await client.query("UPDATE service_arrival_periods SET active = true");
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(await call("list", "Quero atendimento por ordem de chegada em 30/11/2026")).toMatchObject({ status: "ready" });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(await call("list", "Quero atendimento por ordem de chegada em 01/12/2026")).toMatchObject({ status: "empty" });
+      expect(await call("select", "o segundo")).toMatchObject({ status: "not_resolved" });
       expect((await client.query("SELECT 1 FROM arrival_intentions")).rows).toHaveLength(0);
     } finally { vi.unstubAllEnvs(); }
   } finally {
