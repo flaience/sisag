@@ -5,6 +5,15 @@ const WABA_ID = "2418627805610200";
 const PHONE_ID = "1490224060838993";
 const LIMIT = 64 * 1024;
 
+type Diagnostic = "signature_mismatch" | "verified_no_pilot_message";
+const lastDiagnosticAt: Partial<Record<Diagnostic, number>> = {};
+function reportDiagnostic(outcome: Diagnostic) {
+  const now = Date.now();
+  if (now - (lastDiagnosticAt[outcome] ?? 0) < 60_000) return;
+  lastDiagnosticAt[outcome] = now;
+  console.warn(JSON.stringify({ event: "segserra_pilot_webhook_diagnostic", outcome }));
+}
+
 function equal(a: string, b: string) {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
@@ -49,7 +58,10 @@ export async function POST(request: Request) {
   }
   const body = Buffer.concat(chunks);
   const expected = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
-  if (!equal(signature, expected)) return new Response(null, { status: 403 });
+  if (!equal(signature, expected)) {
+    reportDiagnostic("signature_mismatch");
+    return new Response(null, { status: 403 });
+  }
   let event;
   try { event = JSON.parse(body.toString("utf8")); } catch { return new Response(null, { status: 400 }); }
   if (event?.object === "whatsapp_business_account" && Array.isArray(event.entry)) {
@@ -64,6 +76,7 @@ export async function POST(request: Request) {
       }
     }
     if (count > 0) console.info(JSON.stringify({ event: "segserra_pilot_whatsapp_received", count }));
+    else reportDiagnostic("verified_no_pilot_message");
   }
   return new Response(null, { status: 200 });
 }
