@@ -7,11 +7,11 @@ const LIMIT = 64 * 1024;
 
 type Diagnostic = "signature_mismatch" | "verified_no_pilot_message";
 const lastDiagnosticAt: Partial<Record<Diagnostic, number>> = {};
-function reportDiagnostic(outcome: Diagnostic) {
+function reportDiagnostic(outcome: Diagnostic, flags?: Record<string, boolean>) {
   const now = Date.now();
   if (now - (lastDiagnosticAt[outcome] ?? 0) < 60_000) return;
   lastDiagnosticAt[outcome] = now;
-  console.warn(JSON.stringify({ event: "segserra_pilot_webhook_diagnostic", outcome }));
+  console.warn(JSON.stringify({ event: "segserra_pilot_webhook_diagnostic", outcome, ...flags }));
 }
 
 function equal(a: string, b: string) {
@@ -66,17 +66,24 @@ export async function POST(request: Request) {
   try { event = JSON.parse(body.toString("utf8")); } catch { return new Response(null, { status: 400 }); }
   if (event?.object === "whatsapp_business_account" && Array.isArray(event.entry)) {
     let count = 0;
+    const flags = { matchedWaba: false, matchedPhone: false, hasMessages: false, hasStatuses: false };
     for (const entry of event.entry) {
-      if (entry?.id !== WABA_ID || !Array.isArray(entry.changes)) continue;
+      if (entry?.id === WABA_ID) flags.matchedWaba = true;
+      if (!Array.isArray(entry?.changes)) continue;
       for (const change of entry.changes) {
         const value = change?.value;
-        if (change?.field === "messages" && value?.metadata?.phone_number_id === PHONE_ID && Array.isArray(value.messages)) {
+        if (change?.field !== "messages") continue;
+        const phoneMatches = value?.metadata?.phone_number_id === PHONE_ID;
+        flags.matchedPhone ||= phoneMatches;
+        flags.hasMessages ||= Array.isArray(value?.messages) && value.messages.length > 0;
+        flags.hasStatuses ||= Array.isArray(value?.statuses) && value.statuses.length > 0;
+        if (entry.id === WABA_ID && phoneMatches && Array.isArray(value.messages)) {
           count += value.messages.length;
         }
       }
     }
     if (count > 0) console.info(JSON.stringify({ event: "segserra_pilot_whatsapp_received", count }));
-    else reportDiagnostic("verified_no_pilot_message");
+    else reportDiagnostic("verified_no_pilot_message", flags);
   }
   return new Response(null, { status: 200 });
 }
