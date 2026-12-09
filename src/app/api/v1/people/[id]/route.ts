@@ -1,14 +1,29 @@
 export const runtime = "nodejs";
 
-import { NextResponse } from "next/server";
-import { PeopleService } from "@/modules/people/People.service";
+import { NextRequest, NextResponse } from "next/server";
+import { requireApiRole } from "@/lib/auth/apiAuth";
+import { PeopleRepository } from "@/modules/people/People.repository";
+import { z } from "zod";
+
+const idSchema = z.string().uuid();
+const editSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  phone: z.string().trim().min(1).nullable().optional(),
+  birthDate: z.string().date().nullable().optional(),
+  email: z.string().email().nullable().optional(),
+  notes: z.string().nullable().optional(),
+}).strict();
 
 export async function GET(
-  _req: Request,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const data = await PeopleService.getById(id);
+  const auth = await requireApiRole(req, ["owner", "admin", "staff"]);
+  if (auth.ok === false) return auth.response;
+  const data = idSchema.safeParse(id).success
+    ? await PeopleRepository.findByIdScoped({ companyId: auth.auth.companyId, personId: id })
+    : null;
 
   if (!data)
     return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
@@ -17,12 +32,20 @@ export async function GET(
 }
 
 export async function PUT(
-  req: Request,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const body = await req.json();
-  const updated = await PeopleService.update(id, body);
+  const auth = await requireApiRole(req, ["owner", "admin", "staff"]);
+  if (auth.ok === false) return auth.response;
+  if (!idSchema.safeParse(id).success) return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
+  const body = editSchema.safeParse(await req.json().catch(() => null));
+  if (!body.success) return NextResponse.json({ error: "invalid_person" }, { status: 400 });
+  const { phone, ...fields } = body.data;
+  const updated = await PeopleRepository.updateScoped(auth.auth.companyId, id, {
+    ...fields,
+    ...(phone ? { phoneE164: phone } : {}),
+  });
 
   if (!updated)
     return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
@@ -31,11 +54,15 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _req: Request,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const deleted = await PeopleService.remove(id);
+  const auth = await requireApiRole(req, ["owner", "admin"]);
+  if (auth.ok === false) return auth.response;
+  const deleted = idSchema.safeParse(id).success
+    ? await PeopleRepository.deleteScoped(auth.auth.companyId, id)
+    : null;
 
   if (!deleted)
     return NextResponse.json({ error: "Não encontrado" }, { status: 404 });

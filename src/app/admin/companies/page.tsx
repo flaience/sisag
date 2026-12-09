@@ -69,7 +69,6 @@ export default function CompaniesPage() {
         </div>
 
         <Button asChild className="w-full sm:w-auto">
-          <Link href="/admin/companies/new">+ Nova empresa</Link>
         </Button>
       </div>
 

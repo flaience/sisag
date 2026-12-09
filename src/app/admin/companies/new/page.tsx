@@ -15,11 +15,13 @@ export default function NewCompanyPage() {
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    await fetch("/api/v1/companies", {
+    setError("");
+    const response = await fetch("/api/v1/companies", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -31,12 +33,18 @@ export default function NewCompanyPage() {
       }),
     });
 
+    if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      setError(result?.message ?? "Não foi possível criar a empresa.");
+      return;
+    }
     router.push("/admin/companies");
   }
 
   return (
     <div>
       <h1 className="text-2xl font-bold mb-6">Nova empresa</h1>
+      {error && <p role="alert">{error}</p>}
 
       <form
         onSubmit={handleSubmit}

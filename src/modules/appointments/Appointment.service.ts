@@ -63,8 +63,8 @@ export class AppointmentService {
     return AppointmentRepository.findById(id);
   }
 
-  static async getDetailed(id: string) {
-    return AppointmentRepository.findDetailedById(id);
+  static async getDetailed(id: string, companyId?: string) {
+    return AppointmentRepository.findDetailedById(id, companyId);
   }
 
   static async create(data: {
@@ -215,6 +215,7 @@ export class AppointmentService {
   static async update(
     id: string,
     data: any,
+    companyId?: string,
   ): Promise<AppointmentMutationResult> {
     const payload = { ...data };
 
@@ -224,7 +225,7 @@ export class AppointmentService {
         Number(payload.durationMinutes),
       );
     } else if (payload.scheduledTime && !payload.durationMinutes) {
-      const current = await AppointmentRepository.findById(id);
+      const current = await AppointmentRepository.findById(id, companyId);
       const durationMinutes = Number((current as any)?.durationMinutes ?? 30);
 
       payload.endTime = calculateAppointmentEndTime(
@@ -232,7 +233,7 @@ export class AppointmentService {
         durationMinutes,
       );
     } else if (!payload.scheduledTime && payload.durationMinutes) {
-      const current = await AppointmentRepository.findById(id);
+      const current = await AppointmentRepository.findById(id, companyId);
       const scheduledTime = (current as any)?.scheduledTime;
 
       if (scheduledTime) {
@@ -244,7 +245,9 @@ export class AppointmentService {
     }
 
     try {
-      const updated = await AppointmentRepository.update(id, payload);
+      const updated = companyId === undefined
+        ? await AppointmentRepository.update(id, payload)
+        : await AppointmentRepository.update(id, payload, companyId);
 
       if (!updated) {
         return {
