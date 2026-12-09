@@ -31,6 +31,19 @@ export class PeopleRepository {
     return row;
   }
 
+  static async updateScoped(companyId: string, id: string, data: Partial<Pick<typeof people.$inferInsert, "name" | "phoneE164" | "birthDate" | "email" | "notes">>) {
+    if (!Object.keys(data).length) return this.findByIdScoped({ companyId, personId: id });
+    const [row] = await getDb().update(people).set(data)
+      .where(and(eq(people.companyId, companyId), eq(people.id, id))).returning();
+    return row;
+  }
+
+  static async deleteScoped(companyId: string, id: string) {
+    const [row] = await getDb().delete(people)
+      .where(and(eq(people.companyId, companyId), eq(people.id, id))).returning();
+    return row;
+  }
+
   static async update(id: string, data: any) {
     const db = getDb();
     const [row] = await db

@@ -1,6 +1,6 @@
 import { getDb } from "@/lib/db";
 import { appointments, clients, professionals } from "@/drizzle/schema";
-import { eq, and, ilike, asc, gte, lte, inArray, type SQL } from "drizzle-orm";
+import { eq, and, ilike, asc, gte, lte, inArray, exists, type SQL } from "drizzle-orm";
 
 type AppointmentListFilters = {
   date?: string;
@@ -21,6 +21,9 @@ function endOfDay(date: string) {
 }
 
 export class AppointmentRepository {
+  private static byId(id: string, companyId?: string) {
+    return and(eq(appointments.id, id), companyId === undefined ? undefined : eq(appointments.companyId, companyId));
+  }
   static async createTx(tx: any, data: any) {
     const db = tx ?? getDb();
     const [row] = await db.insert(appointments).values(data).returning();
@@ -105,17 +108,17 @@ export class AppointmentRepository {
     return query.orderBy(asc(appointments.scheduledTime));
   }
 
-  static async findById(id: string) {
+  static async findById(id: string, companyId?: string) {
     const db = getDb();
     const rows = await db
       .select()
       .from(appointments)
-      .where(eq(appointments.id, id));
+      .where(this.byId(id, companyId));
 
     return rows[0] ?? null;
   }
 
-  static async findDetailedById(id: string) {
+  static async findDetailedById(id: string, companyId?: string) {
     const db = getDb();
 
     const rows = await db
@@ -142,12 +145,12 @@ export class AppointmentRepository {
         clientPhone: clients.phoneE164,
       })
       .from(appointments)
-      .leftJoin(clients, eq(clients.id, appointments.clientId))
+      .leftJoin(clients, and(eq(clients.id, appointments.clientId), eq(clients.companyId, appointments.companyId)))
       .leftJoin(
         professionals,
-        eq(professionals.id, appointments.professionalId),
+        and(eq(professionals.id, appointments.professionalId), eq(professionals.companyId, appointments.companyId)),
       )
-      .where(eq(appointments.id, id))
+      .where(this.byId(id, companyId))
       .limit(1);
 
     return rows[0] ?? null;
@@ -159,12 +162,20 @@ export class AppointmentRepository {
     return row;
   }
 
-  static async update(id: string, data: any) {
+  static async update(id: string, data: any, companyId?: string) {
     const db = getDb();
+    const clientScope = companyId !== undefined && data.clientId != null
+      ? exists(db.select({ id: clients.id }).from(clients)
+        .where(and(eq(clients.id, data.clientId), eq(clients.companyId, companyId))))
+      : undefined;
+    const professionalScope = companyId !== undefined && data.professionalId != null
+      ? exists(db.select({ id: professionals.id }).from(professionals)
+        .where(and(eq(professionals.id, data.professionalId), eq(professionals.companyId, companyId))))
+      : undefined;
     const [row] = await db
       .update(appointments)
       .set(data)
-      .where(eq(appointments.id, id))
+      .where(and(this.byId(id, companyId), clientScope, professionalScope))
       .returning();
     return row;
   }
@@ -172,6 +183,12 @@ export class AppointmentRepository {
   static async delete(id: string) {
     const db = getDb();
     await db.delete(appointments).where(eq(appointments.id, id));
+  }
+
+  static async deleteScoped(id: string, companyId: string) {
+    const [row] = await getDb().delete(appointments)
+      .where(this.byId(id, companyId)).returning({ id: appointments.id });
+    return row;
   }
 
   static async findNextActiveByClient(params: {

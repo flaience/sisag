@@ -1,11 +1,15 @@
 //src/app/api/v1/companies/route.ts
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { and, eq } from "drizzle-orm";
+import { requireApiRole } from "@/lib/auth/apiAuth";
 import { getDb } from "@/lib/db";
 import { companies } from "@/drizzle/schema";
 import { buildSearch } from "@/lib/buildSearch";
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
+    const auth = await requireApiRole(req, ["owner"]);
+    if (auth.ok === false) return auth.response;
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search")?.trim() ?? "";
 
@@ -18,9 +22,8 @@ export async function GET(req: Request) {
       companies.phone,
     ]);
 
-    const rows = searchCondition
-      ? await db.select().from(companies).where(searchCondition)
-      : await db.select().from(companies);
+    const rows = await db.select().from(companies)
+      .where(and(eq(companies.id, auth.auth.companyId), searchCondition ?? undefined));
 
     return NextResponse.json({
       ok: true,
@@ -40,53 +43,13 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-
-    const { name, document, phone, email, address } = body ?? {};
-
-    if (!name?.trim()) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: "name_required",
-          message: "Name é obrigatório.",
-        },
-        { status: 400 },
-      );
-    }
-
-    const db = getDb();
-
-    const [created] = await db
-      .insert(companies)
-      .values({
-        name: name.trim(),
-        documentNumber: document?.trim() || null,
-        phone: phone?.trim() || null,
-        email: email?.trim() || null,
-        address: address?.trim() || null,
-      })
-      .returning();
-
-    return NextResponse.json(
-      {
-        ok: true,
-        item: created,
-      },
-      { status: 201 },
-    );
-  } catch (error: any) {
-    console.error("POST /api/v1/companies error:", error);
-
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "internal_error",
-        message: error?.message ?? "Erro ao criar empresa.",
-      },
-      { status: 500 },
-    );
-  }
+export async function POST(req: NextRequest) {
+  const auth = await requireApiRole(req, ["owner"]);
+  if (auth.ok === false) return auth.response;
+  // Membership of one company does not authorize provisioning another.
+  return NextResponse.json({
+    ok: false,
+    error: "company_provisioning_required",
+    message: "A criação de empresas requer provisionamento pela plataforma.",
+  }, { status: 403 });
 }
