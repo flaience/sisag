@@ -11,9 +11,14 @@ vi.mock("@/modules/appointments/Appointment.service", () => ({
   AppointmentService: { getDetailed: f.detail, update: f.update },
 }));
 vi.mock("@/lib/db", () => ({ getDb: () => ({
-  select: (fields?: Record<string, never>) => fields
-    ? new QueryBuilder().select(fields)
-    : ({ from: () => ({ where: f.query }) }),
+  select: (fields?: Record<string, never>) => {
+    // The reference checks embed an ID-only SELECT in EXISTS and never await it.
+    // Endpoint reads (including the projected people search) await mocked rows.
+    if (fields && Object.keys(fields).length === 1 && "id" in fields) {
+      return new QueryBuilder().select(fields);
+    }
+    return { from: () => ({ where: f.query }) };
+  },
   update: () => ({ set: () => ({ where: (condition: unknown) => ({ returning: () => f.query(condition) }) }) }),
   delete: () => ({ where: (condition: unknown) => ({ returning: () => f.query(condition) }) }),
 }) }));
@@ -82,9 +87,16 @@ describe("legacy administrative tenant guards", () => {
     expect((await appointment.DELETE(req("DELETE"), params)).status).toBe(404);
     const dialect = new PgDialect();
     expect(f.query.mock.calls).toHaveLength(5);
-    for (const [condition] of f.query.mock.calls) {
-      expect(dialect.sqlToQuery(condition).params).toContain(companyId);
-    }
+    const predicates = f.query.mock.calls.map(([condition]) => dialect.sqlToQuery(condition));
+    expect(predicates.map(({ sql }) => sql.match(/"(?:clients|companies|appointments)"\."(?:company_id|id)" = \$1/)?.[0])).toEqual([
+      '"clients"."company_id" = $1',
+      '"companies"."id" = $1',
+      '"clients"."company_id" = $1',
+      '"clients"."company_id" = $1',
+      '"appointments"."id" = $1',
+    ]);
+    for (const { params } of predicates) expect(params).toContain(companyId);
+    expect(predicates[4].sql).toContain('"appointments"."company_id" = $2');
   });
 
   it("rejects reassignment and preserves a successful appointment response", async () => {
