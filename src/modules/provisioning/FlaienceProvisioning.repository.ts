@@ -3,7 +3,7 @@ import { flaienceProvisioningOperations as operations } from "@/drizzle/schema";
 import { getDb } from "@/lib/db";
 import { provisioningFingerprint, type ProvisioningPayload } from "./FlaienceProvisioning.contract";
 
-const publicFields = {
+export const flaienceProvisioningPublicFields = {
   operationId: operations.id,
   coreTenantId: operations.coreTenantId,
   coreCompanyId: operations.coreCompanyId,
@@ -14,6 +14,7 @@ const publicFields = {
   createdAt: operations.createdAt,
   updatedAt: operations.updatedAt,
 };
+const publicFields = flaienceProvisioningPublicFields;
 
 export async function registerFlaienceProvisioning(origin: string, key: string, payload: ProvisioningPayload) {
   const payloadHash = provisioningFingerprint(payload);
@@ -21,6 +22,7 @@ export async function registerFlaienceProvisioning(origin: string, key: string, 
     const [inserted] = await tx.insert(operations).values({
       origin, idempotencyKey: key, payloadHash, payload,
       coreTenantId: payload.coreTenantId, coreCompanyId: payload.coreCompanyId,
+      state: "accepted", reasonCode: null,
     }).onConflictDoNothing().returning(publicFields);
     if (inserted) return { kind: "created", operation: inserted } as const;
 

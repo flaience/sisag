@@ -718,6 +718,22 @@ export const companies = pgTable("companies", {
     .$onUpdate(() => new Date()),
 });
 
+export const flaienceProvisioningTenantBindings = pgTable("flaience_provisioning_tenant_bindings", {
+  origin: text("origin").notNull(),
+  coreTenantId: uuid("core_tenant_id").notNull(),
+  tenantId: uuid("tenant_id").notNull().unique().references(() => tenants.id),
+}, (t) => ({
+  externalUnique: uniqueIndex("flaience_provisioning_tenant_binding_uq").on(t.origin, t.coreTenantId),
+})).enableRLS();
+
+export const flaienceProvisioningCompanyBindings = pgTable("flaience_provisioning_company_bindings", {
+  origin: text("origin").notNull(),
+  coreCompanyId: uuid("core_company_id").notNull(),
+  companyId: uuid("company_id").notNull().unique().references(() => companies.id),
+}, (t) => ({
+  externalUnique: uniqueIndex("flaience_provisioning_company_binding_uq").on(t.origin, t.coreCompanyId),
+})).enableRLS();
+
 export const flaienceProvisioningOperations = pgTable("flaience_provisioning_operations", {
   id: uuid("id").defaultRandom().primaryKey(),
   origin: text("origin").notNull(),
@@ -730,6 +746,8 @@ export const flaienceProvisioningOperations = pgTable("flaience_provisioning_ope
   reasonCode: text("reason_code").default("OPERATIONAL_PROVISIONING_NOT_CONFIGURED"),
   tenantId: uuid("tenant_id").references(() => tenants.id),
   companyId: uuid("company_id").references(() => companies.id),
+  executedByUserId: uuid("executed_by_user_id"),
+  executedAt: timestamp("executed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
