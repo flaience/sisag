@@ -23,7 +23,7 @@ const payload = provisioningPayload.parse({
   company: { displayName: "Empresa" },
   initialAdministrator: { email: "admin@example.com", displayName: "Admin" },
 });
-const operation = { operationId: id, state: "blocked" };
+const operation = { operationId: id, state: "accepted" };
 
 beforeEach(() => {
   sql.returning.mockReset().mockResolvedValue([]);
@@ -42,7 +42,8 @@ describe("Flaience provisioning persistence", () => {
     expect(await registerFlaienceProvisioning(origin, key, payload)).toEqual({ kind: "created", operation });
     expect(sql.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "read committed" });
     expect(sql.values).toHaveBeenCalledWith({ origin, idempotencyKey: key, payload,
-      payloadHash: provisioningFingerprint(payload), coreTenantId: payload.coreTenantId, coreCompanyId: payload.coreCompanyId });
+      payloadHash: provisioningFingerprint(payload), coreTenantId: payload.coreTenantId, coreCompanyId: payload.coreCompanyId,
+      state: "accepted", reasonCode: null });
     expect(sql.where).not.toHaveBeenCalled();
   });
 

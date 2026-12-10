@@ -15,10 +15,10 @@ export function isPlatformRole(value: unknown): value is PlatformRole {
   return value === "operator" || value === "admin";
 }
 
-export async function requirePlatformOperator(
+export async function resolvePlatformOperator(
   accessToken?: string,
-): Promise<PlatformOperatorContext> {
-  if (!accessToken) redirect("/login");
+): Promise<{ ok: true; operator: PlatformOperatorContext } | { ok: false; status: 401 | 403 }> {
+  if (!accessToken) return { ok: false, status: 401 };
 
   const admin = supabaseAdmin();
   const {
@@ -26,10 +26,10 @@ export async function requirePlatformOperator(
     error,
   } = await admin.auth.getUser(accessToken);
 
-  if (error || !user) redirect("/login");
+  if (error || !user) return { ok: false, status: 401 };
 
   const role = user.app_metadata?.platform_role;
-  if (!isPlatformRole(role)) redirect("/unauthorized");
+  if (!isPlatformRole(role)) return { ok: false, status: 403 };
 
   const rawName = user.user_metadata?.name
     ?? user.user_metadata?.full_name
@@ -38,10 +38,18 @@ export async function requirePlatformOperator(
     ? rawName.trim()
     : null;
 
-  return {
+  return { ok: true, operator: {
     userId: user.id,
     email: user.email ?? null,
     name,
     role,
-  };
+  } };
+}
+
+export async function requirePlatformOperator(
+  accessToken?: string,
+): Promise<PlatformOperatorContext> {
+  const result = await resolvePlatformOperator(accessToken);
+  if (result.ok === false) redirect(result.status === 401 ? "/login" : "/unauthorized");
+  return result.operator;
 }

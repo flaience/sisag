@@ -22,8 +22,7 @@ const payload = {
 const operation = {
   operationId: "a08c96ba-4dc3-44a8-a246-dff92aa2e646",
   coreTenantId: payload.coreTenantId, coreCompanyId: payload.coreCompanyId,
-  tenantId: null, companyId: null, state: "blocked",
-  reasonCode: "OPERATIONAL_PROVISIONING_NOT_CONFIGURED",
+  tenantId: null, companyId: null, state: "accepted", reasonCode: null,
 };
 const endpoint = "https://sisag.test/api/v1/integrations/flaience/provisionings";
 const post = (token = create, body = JSON.stringify(payload), idempotencyKey = key) =>
@@ -99,6 +98,14 @@ describe("Flaience provisioning HTTP", () => {
     const response = await get(read, key);
     expect(response.status).toBe(404);
     expect(db.read).toHaveBeenLastCalledWith("flaience-core", key, operation.operationId);
+  });
+
+  it("exposes an operator handoff without implying commercial activation", async () => {
+    db.read.mockResolvedValueOnce({ ...operation, state: "awaiting_operator", reasonCode: "ADMIN_INVITE_REQUIRES_OPERATOR" });
+    const response = await get(read);
+    expect(await response.json()).toMatchObject({
+      state: "awaiting_operator", reasonCode: "ADMIN_INVITE_REQUIRES_OPERATOR", commercialActivation: "not_performed",
+    });
   });
 
   it("does not disclose database errors", async () => {

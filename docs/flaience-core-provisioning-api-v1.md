@@ -1,6 +1,6 @@
 # Flaience Core → SISAG: registro de provisionamento v1
 
-A API registra a solicitação em uma operação durável e permite consultar o estado. Não cria tenant, empresa, usuário, convite, vínculo ou licença nesta entrega. Uma operação nova é persistida como `blocked / OPERATIONAL_PROVISIONING_NOT_CONFIGURED`. O HTTP 202 confirma apenas o registro.
+A API da Core registra a solicitação e permite consultar seu estado. Uma operação nova fica em `accepted`; o HTTP 202 confirma apenas o registro. O [executor operacional](./flaience-operational-provisioning.md) é separado, acionado manualmente por administrador da plataforma SISAG. Ele não é chamado pelo POST da Core. Operações antigas em `blocked / OPERATIONAL_PROVISIONING_NOT_CONFIGURED` não mudam sem ação explícita.
 
 O provisionamento comercial atual do SISAG exige tenant preexistente e trata assinaturas locais. O aceite legado de convite cria uma identidade Supabase antes de gravar vínculos em operações separadas. Nenhum dos dois é reutilizado para conceder acesso. O executor operacional, a associação legada auditada, o aceite atômico e a autorização comercial no painel e APIs são pré-requisitos para ativar operações efetivas. Os estados desta API são independentes dos estados da assinatura comercial.
 
@@ -38,8 +38,8 @@ Cache-Control: no-store
   "coreCompanyId": "a98c379e-0263-4696-a6e3-785c47d40649",
   "tenantId": null,
   "companyId": null,
-  "state": "blocked",
-  "reasonCode": "OPERATIONAL_PROVISIONING_NOT_CONFIGURED",
+  "state": "accepted",
+  "reasonCode": null,
   "contractVersion": "1",
   "commercialActivation": "not_performed",
   "createdAt": "2026-12-10T15:00:00.000Z",
@@ -63,4 +63,4 @@ Aceita apenas JSON UTF-8 de até 16 KiB, com o formato acima, campos estritos, U
 
 A migração aditiva `src/drizzle/0026_flaience_provisioning_operations.sql` segue o padrão SQL versionado da instalação; não é executada pelo endpoint. Verificar numeração na main atual e aplicar primeiro apenas em banco descartável. Para rodar o teste concorrente, configure `SISAG_PROVISIONING_TEST_DATABASE_URL` somente para PostgreSQL **local** em `127.0.0.1`, com porta explícita e banco `sisag_provisioning_test`. O teste cria e remove exclusivamente um schema isolado de nome aleatório. Sem essa variável, ele é ignorado; os testes HTTP e do repositório rodam com mocks.
 
-Estados reservados para o executor: `accepted`, `processing`, `awaiting_operator`, `awaiting_administrator`, `completed`, `blocked` e `failed`. Nesta entrega não há transições HTTP de escrita além do registro inicial; não há polling automatizado, convites ou ativação do produto.
+Vocabulário de estados: `accepted`, `processing`, `awaiting_operator`, `awaiting_administrator`, `completed`, `blocked` e `failed`. O executor manual desta etapa avança para `awaiting_operator`; não envia convites nem ativa o produto. A Core não recebe credencial para executar essa ação.
