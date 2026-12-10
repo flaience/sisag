@@ -718,6 +718,28 @@ export const companies = pgTable("companies", {
     .$onUpdate(() => new Date()),
 });
 
+export const flaienceProvisioningOperations = pgTable("flaience_provisioning_operations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  origin: text("origin").notNull(),
+  idempotencyKey: uuid("idempotency_key").notNull(),
+  payloadHash: varchar("payload_hash", { length: 64 }).notNull(),
+  coreTenantId: uuid("core_tenant_id").notNull(),
+  coreCompanyId: uuid("core_company_id").notNull(),
+  payload: jsonb("payload").notNull(),
+  state: text("state").notNull().default("blocked"),
+  reasonCode: text("reason_code").default("OPERATIONAL_PROVISIONING_NOT_CONFIGURED"),
+  tenantId: uuid("tenant_id").references(() => tenants.id),
+  companyId: uuid("company_id").references(() => companies.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  requestUnique: uniqueIndex("flaience_provisioning_request_uq").on(t.origin, t.idempotencyKey),
+  companyUnique: uniqueIndex("flaience_provisioning_company_uq").on(t.origin, t.coreCompanyId),
+  stateCheck: check("flaience_provisioning_state_check", sql`${t.state} in ('accepted', 'processing', 'awaiting_operator', 'awaiting_administrator', 'completed', 'blocked', 'failed')`),
+  hashCheck: check("flaience_provisioning_hash_check", sql`${t.payloadHash} ~ '^[0-9a-f]{64}$'`),
+  payloadCheck: check("flaience_provisioning_payload_check", sql`jsonb_typeof(${t.payload}) = 'object'`),
+})).enableRLS();
+
 export const companyUnits = pgTable(
   "company_units",
   {
