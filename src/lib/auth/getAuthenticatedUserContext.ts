@@ -1,9 +1,11 @@
 import { and, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
-import { profiles, companyUsers, flaienceProvisioningCompanyBindings } from "@/drizzle/schema";
+import { profiles, companies, companyUsers, flaienceProvisioningCompanyBindings as companyBindings,
+  flaienceProvisioningTenantBindings as tenantBindings } from "@/drizzle/schema";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { isAppRole, type AppRole } from "@/lib/auth/permissions";
+import { checkCoreSisagEntitlement } from "@/modules/commercial/core-sisag-entitlement";
 import {
   getCommercialAccessContext,
   type CommercialAccessContext,
@@ -49,17 +51,38 @@ export async function getAuthenticatedUserContext(
     .where(
       and(eq(companyUsers.userId, user.id), eq(companyUsers.isActive, true)),
     )
-    .limit(1);
+    .limit(2);
 
+  if (membershipRows.length > 1) return null;
   const membership = membershipRows[0] ?? null;
+  const companyId = membership?.companyId ?? profile?.companyId ?? null;
 
-  // An operational membership is not a Core licence. Never pass through the
-  // legacy compatibility mode for a company provisioned by the Core.
-  if (membership) {
-    const [coreManaged] = await db.select({ id: flaienceProvisioningCompanyBindings.companyId })
-      .from(flaienceProvisioningCompanyBindings)
-      .where(eq(flaienceProvisioningCompanyBindings.companyId, membership.companyId)).limit(1);
-    if (coreManaged) return null;
+  if (companyId) {
+    const [scope] = await db.select({
+      tenantId: companies.tenantId,
+      companyOrigin: companyBindings.origin,
+      tenantOrigin: tenantBindings.origin,
+      coreCompanyId: companyBindings.coreCompanyId,
+      coreTenantId: tenantBindings.coreTenantId,
+    }).from(companies)
+      .leftJoin(companyBindings, eq(companyBindings.companyId, companies.id))
+      .leftJoin(tenantBindings, eq(tenantBindings.tenantId, companies.tenantId))
+      .where(eq(companies.id, companyId)).limit(1);
+    if (!scope) return null;
+    if (scope.companyOrigin !== null || scope.tenantOrigin !== null) {
+      const { coreTenantId, coreCompanyId } = scope;
+      if (!membership || !scope.tenantId || membership.tenantId !== scope.tenantId ||
+          (membership.role !== "owner" && membership.role !== "admin") ||
+          scope.companyOrigin !== "flaience-core" || scope.tenantOrigin !== "flaience-core" ||
+          !coreCompanyId || !coreTenantId) return null;
+      const decision = await checkCoreSisagEntitlement({ coreTenantId, coreCompanyId });
+      console.info(JSON.stringify({ event: "core_sisag_entitlement", companyId, decision }));
+      if (decision !== "allowed") return null;
+      return {
+        userId: user.id, companyId, tenantId: membership.tenantId, role: membership.role, name: profile?.name ?? null,
+        commercialAccess: { decision: "allowed", reason: "subscription_entitled", client: null, subscription: null, user: null },
+      };
+    }
   }
 
   const role = isAppRole(membership?.role) ? membership.role : null;
@@ -71,7 +94,7 @@ export async function getAuthenticatedUserContext(
 
   return {
     userId: user.id,
-    companyId: membership?.companyId ?? profile?.companyId ?? null,
+    companyId,
     tenantId,
     role,
     name: profile?.name ?? null,

@@ -4,7 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { profiles, companies } from "@/drizzle/schema";
-import { getCommercialAccessContext } from "@/modules/commercial/commercial-access.service";
+import { getAuthenticatedUserContext } from "@/lib/auth/getAuthenticatedUserContext";
 
 export async function GET() {
   try {
@@ -39,6 +39,11 @@ export async function GET() {
       );
     }
 
+    const { data: { session } } = await supabase.auth.getSession();
+    const operational = await getAuthenticatedUserContext(session?.access_token);
+    if (!operational || operational.userId !== user.id) {
+      return NextResponse.json({ ok: false, error: "access_restricted" }, { status: 403 });
+    }
     const db = getDb();
 
     const profileRows = await db
@@ -57,7 +62,7 @@ export async function GET() {
 
     let company = null;
 
-    if (profile?.companyId) {
+    if (operational.companyId) {
       const companyRows = await db
         .select({
           id: companies.id,
@@ -69,16 +74,13 @@ export async function GET() {
           businessType: companies.businessType,
         })
         .from(companies)
-        .where(eq(companies.id, profile.companyId))
+        .where(eq(companies.id, operational.companyId))
         .limit(1);
 
       company = companyRows[0] ?? null;
     }
 
-    const commercialAccess = await getCommercialAccessContext({
-      tenantId: profile?.tenantId ?? company?.tenantId ?? null,
-      userId: user.id,
-    });
+    const commercialAccess = operational.commercialAccess;
 
     return NextResponse.json({
       ok: true,
@@ -91,7 +93,7 @@ export async function GET() {
           profile?.name ??
           null,
       },
-      profile,
+      profile: profile ? { ...profile, tenantId: operational.tenantId, companyId: operational.companyId, role: operational.role } : null,
       company,
       commercialAccess,
     });
