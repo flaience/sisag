@@ -1,0 +1,60 @@
+name: Core → SISAG homologation
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/core-sisag-homologation.yml'
+      - 'homologation/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve official revisions
+        id: revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SISAG_SOURCE_TOKEN: ${{ secrets.SISAG_HOMOLOGATION_SOURCE_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = flaience/flaience-core
+          core=$(gh api repos/flaience/flaience-core/commits/7b67f8e --jq .sha)
+          sisag=$(GH_TOKEN="$SISAG_SOURCE_TOKEN" gh api repos/flaience/sisag/commits/7c51b86 --jq .sha)
+          [[ "$core" =~ ^7b67f8e[0-9a-f]{33}$ && "$sisag" =~ ^7c51b86[0-9a-f]{33}$ ]]
+          printf 'core=%s\nsisag=%s\n' "$core" "$sisag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: flaience/flaience-core
+          ref: ${{ steps.revisions.outputs.core }}
+          path: official-core
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: flaience/sisag
+          ref: ${{ steps.revisions.outputs.sisag }}
+          token: ${{ secrets.SISAG_HOMOLOGATION_SOURCE_TOKEN || github.token }}
+          path: official-sisag
+          persist-credentials: false
+      - name: Build, provision, verify and clean
+        env:
+          CORE_SHA: ${{ steps.revisions.outputs.core }}
+          SISAG_SHA: ${{ steps.revisions.outputs.sisag }}
+        run: bash homologation/run.sh
+      - name: Record verdict
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          if [[ "$RESULT" == success ]]; then
+            echo 'APTO — fluxo técnico no laboratório; acesso comercial permanece bloqueado.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'NÃO APTO — a homologação não foi concluída; consulte a etapa que falhou.' >> "$GITHUB_STEP_SUMMARY"
+          fi
