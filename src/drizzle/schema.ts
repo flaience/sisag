@@ -758,6 +758,17 @@ export const flaienceProvisioningOperations = pgTable("flaience_provisioning_ope
   payloadCheck: check("flaience_provisioning_payload_check", sql`jsonb_typeof(${t.payload}) = 'object'`),
 })).enableRLS();
 
+export const flaienceInitialAdminInvites = pgTable("flaience_initial_admin_invites", {
+  operationId: uuid("operation_id").primaryKey().references(() => flaienceProvisioningOperations.id),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  generation: integer("generation").notNull().default(1),
+  issuedByUserId: uuid("issued_by_user_id").notNull(),
+  issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  consumedByUserId: uuid("consumed_by_user_id"),
+}).enableRLS();
+
 export const companyUnits = pgTable(
   "company_units",
   {

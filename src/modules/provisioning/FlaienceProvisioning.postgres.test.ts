@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { provisioningPayload } from "./FlaienceProvisioning.contract";
 import { getFlaienceProvisioning, registerFlaienceProvisioning } from "./FlaienceProvisioning.repository";
 import { executeFlaienceProvisioning } from "./FlaienceProvisioning.executor";
+import { issueFlaienceInitialAdminInvite, acceptFlaienceInitialAdminInvite } from "./FlaienceInitialAdmin.service";
 
 const db = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock("@/lib/db", () => db);
@@ -33,8 +34,15 @@ it.skipIf(!testUrl)("deduplicates provisionings across PostgreSQL connections", 
         tenant_id uuid REFERENCES tenants(id), name text NOT NULL, business_type text DEFAULT 'generic',
         document_number text, address text, phone text, email text, trade_name text, logo_path text,
         created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
+      CREATE TABLE profiles (id uuid PRIMARY KEY, tenant_id uuid, company_id uuid, role text,
+        name text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
+      CREATE TABLE company_users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id uuid, company_id uuid NOT NULL REFERENCES companies(id), user_id uuid NOT NULL,
+        role text NOT NULL, is_active boolean NOT NULL, invited_by_user_id uuid,
+        created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), UNIQUE(company_id, user_id));
     `);
-    for (const migration of ["0026_flaience_provisioning_operations.sql", "0027_flaience_operational_provisioning.sql"]) {
+    for (const migration of ["0026_flaience_provisioning_operations.sql", "0027_flaience_operational_provisioning.sql",
+      "0028_flaience_initial_admin_invites.sql"]) {
       await pool.query(readFileSync(`src/drizzle/${migration}`, "utf8").replaceAll("public.", `${schema}.`));
     }
     db.getDb.mockReturnValue(drizzle(pool));
@@ -118,6 +126,56 @@ it.skipIf(!testUrl)("deduplicates provisionings across PostgreSQL connections", 
       .toMatchObject({ kind: "processed", operation: {
         state: "awaiting_operator", reasonCode: "LEGACY_TENANT_REVIEW_REQUIRED", tenantId: null, companyId: null,
       } });
+
+    const issueScope = { operationId: scope.operationId, coreTenantId: scope.coreTenantId, operatorId };
+    expect(await issueFlaienceInitialAdminInvite({ ...issueScope, coreTenantId: randomUUID() })).toEqual({ kind: "not_found" });
+    const issued = await Promise.all(Array.from({ length: 5 }, () => issueFlaienceInitialAdminInvite(issueScope)));
+    const token = issued.find(result => result.kind === "issued");
+    if (!token || token.kind !== "issued") throw new Error("Initial invite missing");
+    expect(issued.filter(result => result.kind === "issued")).toHaveLength(1);
+    const stored = await pool.query("SELECT token_hash FROM flaience_initial_admin_invites WHERE operation_id = $1", [scope.operationId]);
+    expect(stored.rows[0].token_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored.rows[0].token_hash).not.toBe(token.token);
+    expect(await getFlaienceProvisioning(origin, scope.coreTenantId, scope.operationId))
+      .toMatchObject({ state: "awaiting_administrator" });
+
+    const identity = { operationId: scope.operationId, token: token.token, userId: randomUUID(), verifiedEmail: "admin@example.com" };
+    expect(await acceptFlaienceInitialAdminInvite({ ...identity, verifiedEmail: "other@example.com" }))
+      .toEqual({ kind: "invalid_invite" });
+    await pool.query(`UPDATE flaience_initial_admin_invites SET issued_at = now() - interval '3 days',
+      expires_at = now() - interval '1 hour' WHERE operation_id = $1`, [scope.operationId]);
+    expect(await acceptFlaienceInitialAdminInvite(identity)).toEqual({ kind: "invalid_invite" });
+    const replacements = await Promise.all(Array.from({ length: 4 }, () =>
+      issueFlaienceInitialAdminInvite({ ...issueScope, replaceGeneration: token.generation })));
+    const replacement = replacements.find(result => result.kind === "issued");
+    if (!replacement || replacement.kind !== "issued") throw new Error("Replacement invite missing");
+    expect(replacements.filter(result => result.kind === "issued")).toHaveLength(1);
+    expect(await acceptFlaienceInitialAdminInvite(identity)).toEqual({ kind: "invalid_invite" });
+
+    const valid = { ...identity, token: replacement.token };
+    await pool.query("ALTER TABLE company_users ADD CONSTRAINT reject_owner_test CHECK (role <> 'owner')");
+    await expect(acceptFlaienceInitialAdminInvite(valid)).rejects.toThrow();
+    expect((await pool.query("SELECT 1 FROM profiles WHERE id = $1", [identity.userId])).rowCount).toBe(0);
+    expect((await pool.query("SELECT consumed_at FROM flaience_initial_admin_invites WHERE operation_id = $1", [scope.operationId])).rows)
+      .toEqual([{ consumed_at: null }]);
+    expect(await getFlaienceProvisioning(origin, scope.coreTenantId, scope.operationId))
+      .toMatchObject({ state: "awaiting_administrator" });
+    await pool.query("ALTER TABLE company_users DROP CONSTRAINT reject_owner_test");
+    const competing = await issueFlaienceInitialAdminInvite({ ...issueScope, operationId: second.operation.operationId });
+    if (competing.kind !== "issued") throw new Error("Second operation invite missing");
+    const otherInvite = { ...valid, operationId: second.operation.operationId, token: competing.token };
+    const accepted = await Promise.all([acceptFlaienceInitialAdminInvite(valid), acceptFlaienceInitialAdminInvite(otherInvite)]);
+    expect(accepted.map(result => result.kind).sort()).toEqual(["completed", "membership_conflict"]);
+    const completed = accepted[0].kind === "completed" ? valid : otherInvite;
+    const reruns = await Promise.all(Array.from({ length: 4 }, () => acceptFlaienceInitialAdminInvite(completed)));
+    expect(reruns.every(result => result.kind === "completed")).toBe(true);
+    expect(await acceptFlaienceInitialAdminInvite({ ...completed, userId: randomUUID() })).toEqual({ kind: "invalid_invite" });
+    expect((await pool.query("SELECT user_id, role, is_active FROM company_users")).rows)
+      .toEqual([{ user_id: identity.userId, role: "owner", is_active: true }]);
+    expect(await getFlaienceProvisioning(origin, scope.coreTenantId, completed.operationId))
+      .toMatchObject({ state: "completed" });
+    expect((await pool.query("SELECT is_active FROM tenants WHERE id = $1", [firstDone?.tenantId])).rows)
+      .toEqual([{ is_active: false }]);
   } finally {
     try {
       await pool.end();

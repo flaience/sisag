@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
-import { profiles, companyUsers } from "@/drizzle/schema";
+import { profiles, companyUsers, flaienceProvisioningCompanyBindings } from "@/drizzle/schema";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { isAppRole, type AppRole } from "@/lib/auth/permissions";
 import {
@@ -52,6 +52,15 @@ export async function getAuthenticatedUserContext(
     .limit(1);
 
   const membership = membershipRows[0] ?? null;
+
+  // An operational membership is not a Core licence. Never pass through the
+  // legacy compatibility mode for a company provisioned by the Core.
+  if (membership) {
+    const [coreManaged] = await db.select({ id: flaienceProvisioningCompanyBindings.companyId })
+      .from(flaienceProvisioningCompanyBindings)
+      .where(eq(flaienceProvisioningCompanyBindings.companyId, membership.companyId)).limit(1);
+    if (coreManaged) return null;
+  }
 
   const role = isAppRole(membership?.role) ? membership.role : null;
   const tenantId = membership?.tenantId ?? profile?.tenantId ?? null;
