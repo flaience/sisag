@@ -15,6 +15,12 @@ export default function AdminUserMenu() {
     try {
       setLoggingOut(true);
 
+      const core = await fetch("/api/auth/flaience/logout", { method: "POST" })
+        .then(async response => response.ok ? await response.json() : null).catch(() => null);
+      if (typeof core?.destination === "string") {
+        window.location.replace(core.destination);
+        return;
+      }
       const supabase = createSupabaseBrowserClient();
       await supabase.auth.signOut();
       await refresh();

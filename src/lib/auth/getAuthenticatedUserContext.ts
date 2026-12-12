@@ -18,6 +18,7 @@ type AuthenticatedUserContext = {
   role: AppRole | null;
   name: string | null;
   commercialAccess: CommercialAccessContext;
+  coreScope?: { coreTenantId: string; coreCompanyId: string };
 };
 
 export async function getAuthenticatedUserContext(
@@ -81,6 +82,7 @@ export async function getAuthenticatedUserContext(
       return {
         userId: user.id, companyId, tenantId: membership.tenantId, role: membership.role, name: profile?.name ?? null,
         commercialAccess: { decision: "allowed", reason: "subscription_entitled", client: null, subscription: null, user: null },
+        coreScope: { coreTenantId, coreCompanyId },
       };
     }
   }
